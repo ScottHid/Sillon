@@ -119,6 +119,7 @@ private struct LoginWebView: UIViewRepresentable {
         if let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F") {
             view.load(URLRequest(url: url))
         }
+        view.navigationDelegate = context.coordinator
         context.coordinator.start(watching: view)
         return view
     }
@@ -131,7 +132,7 @@ private struct LoginWebView: UIViewRepresentable {
 
     /// Surveille les cookies toutes les 1,5 s : la connexion Google se termine sur plusieurs pages
     /// et les cookies YouTube n'arrivent pas toujours au moment où une page finit de charger.
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, WKNavigationDelegate {
         let onFinished: () -> Void
         private var done = false
         private var forcedYouTube = false
@@ -152,6 +153,14 @@ private struct LoginWebView: UIViewRepresentable {
         func stop() {
             timer?.invalidate()
             timer = nil
+        }
+
+        /// Empêche iOS d'ouvrir l'app YouTube Music à la fin de la connexion (liens universels) :
+        /// la navigation reste dans la web view. La valeur 3 est « autoriser sans tenter le lien d'app ».
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let noAppLink = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)
+            decisionHandler(noAppLink ?? .allow)
         }
 
         private func check() {
