@@ -161,7 +161,8 @@ final class DownloadManager {
             throw error
         }
         var saved = track
-        if saved.duration == nil { saved.duration = stream.duration }
+        // La durée de YouTube est précise à la milliseconde : elle remplace celle, arrondie, de la liste.
+        if let real = stream.duration, real > 0 { saved.duration = real }
         library.addDownload(saved, fileName: fileName, bytes: Int64(offset))
     }
 }

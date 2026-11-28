@@ -246,6 +246,7 @@ struct NowPlayingView: View {
                 DownloadButton(track: track)
             }
             Spacer()
+            sleepMenu
             Button { showQueue = true } label: {
                 Image(systemName: "list.bullet")
                     .font(.system(size: 20))
@@ -253,6 +254,30 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var sleepMenu: some View {
+        Menu {
+            ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                Button("\(minutes) minutes") { player.setSleepTimer(minutes: minutes) }
+            }
+            if player.sleepEnd != nil {
+                Button("Désactiver le minuteur", role: .destructive) { player.setSleepTimer(minutes: nil) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: player.sleepEnd == nil ? "moon" : "moon.fill")
+                    .font(.system(size: 20))
+                if let end = player.sleepEnd {
+                    Text(end, style: .timer)
+                        .font(.caption.monospacedDigit())
+                }
+            }
+            .foregroundStyle(player.sleepEnd == nil ? Color.primary : Theme.accent)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Minuteur de sommeil")
     }
 }
 
@@ -271,38 +296,45 @@ struct QueueView: View {
                     }
                 }
                 Section {
-                    ForEach(Array(player.queue.enumerated()), id: \.offset) { offset, track in
-                        if offset > player.index {
-                            HStack {
-                                Button {
-                                    player.jump(to: offset)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Artwork(url: track.thumbnail, size: 40)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(track.title).lineLimit(1)
-                                            Text(track.artist)
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                    }
-                                    .contentShape(Rectangle())
+                    ForEach(Array(player.upcoming.enumerated()), id: \.offset) { offset, track in
+                        let position = player.index + 1 + offset
+                        Button {
+                            player.jump(to: position)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Artwork(url: track.thumbnail, size: 40)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.title).lineLimit(1)
+                                    Text(track.artist)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                                .buttonStyle(.plain)
+                                Spacer()
                             }
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    player.removeFromQueue(at: offset)
-                                } label: {
-                                    Label("Retirer", systemImage: "minus.circle")
-                                }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                player.removeFromQueue(at: position)
+                            } label: {
+                                Label("Retirer", systemImage: "minus.circle")
                             }
                         }
                     }
+                    .onMove { source, destination in
+                        player.moveUpcoming(from: source, to: destination)
+                    }
                 } header: {
-                    Text("À suivre")
+                    HStack {
+                        Text("À suivre")
+                        Spacer()
+                        if !player.upcoming.isEmpty {
+                            Button("Vider") { player.clearUpcoming() }
+                                .font(.footnote)
+                        }
+                    }
                 } footer: {
                     if player.autoplay {
                         Text("La lecture se poursuit ensuite avec des titres similaires.")
@@ -313,6 +345,9 @@ struct QueueView: View {
             .navigationTitle("File d'attente")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("OK") { dismiss() }
                 }

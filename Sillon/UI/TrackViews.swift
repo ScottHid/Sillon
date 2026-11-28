@@ -112,6 +112,11 @@ struct TrackMenu: View {
                     Label("Télécharger", systemImage: "arrow.down.circle")
                 }
             }
+            if let link = URL(string: "https://music.youtube.com/watch?v=\(track.id)") {
+                ShareLink(item: link, subject: Text(track.title)) {
+                    Label("Partager le lien", systemImage: "square.and.arrow.up")
+                }
+            }
             if allowArtistNavigation, let artistId = track.artistId {
                 Divider()
                 Button {

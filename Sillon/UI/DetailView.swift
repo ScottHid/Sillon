@@ -241,12 +241,18 @@ struct LocalPlaylistView: View {
                                     }
                                 }
                         }
+                        .onMove { source, destination in
+                            library.move(in: playlist, from: source, to: destination)
+                        }
                     }
                 }
                 .listStyle(.plain)
                 .navigationTitle(playlist.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        EditButton()
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button {

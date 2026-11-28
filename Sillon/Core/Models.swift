@@ -67,6 +67,17 @@ struct Detail {
     var shelves: [Shelf]
 }
 
+extension Array {
+    /// Déplace des éléments, avec le même contrat que `move(fromOffsets:toOffset:)` de SwiftUI.
+    mutating func moveItems(from source: IndexSet, to destination: Int) {
+        let offsets = source.sorted()
+        let moving = offsets.map { self[$0] }
+        let shift = offsets.filter { $0 < destination }.count
+        for offset in offsets.reversed() { remove(at: offset) }
+        insert(contentsOf: moving, at: destination - shift)
+    }
+}
+
 enum Format {
     static func time(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }

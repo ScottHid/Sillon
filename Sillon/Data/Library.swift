@@ -165,6 +165,12 @@ final class Library {
         save()
     }
 
+    func move(in playlist: UserPlaylist, from source: IndexSet, to destination: Int) {
+        guard let index = playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+        playlists[index].tracks.moveItems(from: source, to: destination)
+        save()
+    }
+
     func playlist(_ id: UUID) -> UserPlaylist? {
         playlists.first { $0.id == id }
     }

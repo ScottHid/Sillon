@@ -30,6 +30,8 @@ final class PlayerEngine {
     var repeatMode: RepeatMode = .off
     var autoplay = true
     var errorMessage: String?
+    /// Heure d'arrêt programmée par le minuteur de sommeil.
+    private(set) var sleepEnd: Date?
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var isLoading: Bool { resolving || buffering }
@@ -47,6 +49,11 @@ final class PlayerEngine {
     @ObservationIgnored private var originalTail: [Track] = []
     /// Durée connue par les métadonnées. AVPlayer annonce parfois le double sur ces flux MP4 fragmentés.
     @ObservationIgnored private var knownDuration: Double?
+    /// Évite d'enchaîner deux fois : la fin de piste peut être signalée par la notification et par l'horloge.
+    @ObservationIgnored private var endHandled = false
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    /// Titres illisibles d'affilée : au-delà de trois, on s'arrête au lieu de parcourir toute la file.
+    @ObservationIgnored private var failureStreak = 0
 
     init(library: Library) {
         self.library = library
@@ -70,6 +77,7 @@ final class PlayerEngine {
         }
         queue = list
         index = start
+        failureStreak = 0
         shuffleOn = shuffle
         originalTail = shuffle ? Array(tracks.filter { $0.id != list[0].id }) : []
         loadCurrent()
@@ -90,7 +98,38 @@ final class PlayerEngine {
     func jump(to position: Int) {
         guard queue.indices.contains(position) else { return }
         index = position
+        failureStreak = 0
         loadCurrent()
+    }
+
+    /// Réordonne la partie « à suivre » de la file (positions relatives au titre suivant).
+    func moveUpcoming(from source: IndexSet, to destination: Int) {
+        var tail = Array(queue.dropFirst(index + 1))
+        tail.moveItems(from: source, to: destination)
+        queue = Array(queue.prefix(index + 1)) + tail
+        originalTail = []
+    }
+
+    func clearUpcoming() {
+        queue = Array(queue.prefix(index + 1))
+        originalTail = []
+    }
+
+    /// Minuteur de sommeil : met la lecture en pause après le délai. `nil` l'annule.
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        guard let minutes, minutes > 0 else {
+            sleepEnd = nil
+            return
+        }
+        sleepEnd = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Double(minutes) * 60))
+            guard !Task.isCancelled, let self else { return }
+            self.player.pause()
+            self.sleepEnd = nil
+        }
     }
 
     func removeFromQueue(at position: Int) {
@@ -120,6 +159,7 @@ final class PlayerEngine {
 
     func seek(to seconds: Double) {
         let target = max(0, min(seconds, duration > 0 ? duration : seconds))
+        if target < (knownDuration ?? duration) - 1 { endHandled = false }
         currentTime = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -148,6 +188,7 @@ final class PlayerEngine {
     func stop() {
         loadTask?.cancel()
         radioTask?.cancel()
+        setSleepTimer(minutes: nil)
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -171,6 +212,7 @@ final class PlayerEngine {
         currentTime = 0
         duration = track.duration ?? 0
         knownDuration = track.duration
+        endHandled = false
         artwork = nil
         if !forceRefresh { library.recordPlay(track) }
         updateNowPlaying()
@@ -201,11 +243,32 @@ final class PlayerEngine {
                 self.resolving = false
                 self.isPlaying = false
                 self.errorMessage = error.localizedDescription
+                self.skipAfterFailure()
             }
         }
     }
 
+    /// Titre illisible (restriction d'âge, retiré, etc.) : on passe au suivant après un court instant,
+    /// le temps que le message d'erreur soit lisible.
+    private func skipAfterFailure() {
+        guard failureStreak < 3, index + 1 < queue.count else { return }
+        failureStreak += 1
+        let failedId = current?.id
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled, self.current?.id == failedId,
+                  self.errorMessage != nil, !self.isPlaying else { return }
+            self.index += 1
+            self.loadCurrent()
+        }
+    }
+
     private func attach(_ item: AVPlayerItem, for track: Track, streamed: Bool, retried: Bool) {
+        // Ces flux MP4 fragmentés annoncent environ le double de leur durée : AVPlayer ne signalerait
+        // jamais la fin et l'horloge continuerait dans le vide. On fixe donc la fin à la durée connue.
+        if let known = knownDuration, known > 0 {
+            item.forwardPlaybackEndTime = CMTime(seconds: known + 0.5, preferredTimescale: 600)
+        }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
@@ -233,6 +296,7 @@ final class PlayerEngine {
                                    message: String?, streamed: Bool, retried: Bool) {
         switch status {
         case .readyToPlay:
+            failureStreak = 0
             if knownDuration == nil, seconds.isFinite, seconds > 0 { duration = seconds }
             updateNowPlaying()
         case .failed:
@@ -243,6 +307,7 @@ final class PlayerEngine {
                 resolving = false
                 isPlaying = false
                 errorMessage = message ?? "Lecture impossible."
+                skipAfterFailure()
             }
         default:
             break
@@ -252,6 +317,8 @@ final class PlayerEngine {
     // MARK: Fin de piste et enchaînement
 
     private func trackEnded() {
+        guard !endHandled else { return }
+        endHandled = true
         if repeatMode == .one {
             seek(to: 0)
             player.play()
@@ -308,7 +375,13 @@ final class PlayerEngine {
             let seconds = time.seconds
             Task { @MainActor in
                 guard let self, seconds.isFinite else { return }
-                self.currentTime = seconds
+                if let known = self.knownDuration, known > 0 {
+                    self.currentTime = min(seconds, known)
+                    // Filet de sécurité si la notification de fin n'arrive pas.
+                    if seconds >= known + 1.5, self.isPlaying { self.trackEnded() }
+                } else {
+                    self.currentTime = seconds
+                }
             }
         }
 
