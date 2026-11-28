@@ -110,8 +110,7 @@ actor YouTubeService {
 
     /// Métadonnées d'une vidéo à partir de son identifiant (lien collé par l'utilisateur).
     func track(for videoId: String) async throws -> Track {
-        let body: [String: Any] = ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true]
-        let json = try await InnerTube.shared.post("player", body: body, client: .visionOS, music: false)
+        let json = try await playerResponse(for: videoId)
         guard json["playabilityStatus"]["status"].string == "OK" else {
             throw YTError.unplayable(json["playabilityStatus"]["reason"].string ?? "")
         }
@@ -125,6 +124,21 @@ actor YouTubeService {
                      artistId: details["channelId"].string)
     }
 
+    /// Appel `player` avec jusqu'à trois essais : le premier échoue souvent avec « confirmez que vous
+    /// n'êtes pas un robot » tant qu'on n'a pas d'identifiant de visiteur. La réponse en fournit un,
+    /// que l'essai suivant réutilise.
+    private func playerResponse(for videoId: String) async throws -> JSON {
+        let body: [String: Any] = ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true]
+        var last = JSON(nil)
+        for attempt in 0..<3 {
+            let json = try await InnerTube.shared.post("player", body: body, client: .visionOS,
+                                                       music: false, refreshVisitor: attempt > 0)
+            if json["playabilityStatus"]["status"].string == "OK" { return json }
+            last = json
+        }
+        return last
+    }
+
     // MARK: Flux audio
 
     /// URL audio directe (AAC 128 kbps, conteneur MP4) via le client VisionOS.
@@ -132,8 +146,7 @@ actor YouTubeService {
         if !forceRefresh, let cached = streamCache[videoId], cached.expires > Date().addingTimeInterval(120) {
             return cached
         }
-        let body: [String: Any] = ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true]
-        let json = try await InnerTube.shared.post("player", body: body, client: .visionOS, music: false)
+        let json = try await playerResponse(for: videoId)
 
         let status = json["playabilityStatus"]["status"].string ?? ""
         guard status == "OK" else {

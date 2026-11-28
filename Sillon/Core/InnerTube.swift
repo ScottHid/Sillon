@@ -57,7 +57,9 @@ actor InnerTube {
         return URLSession(configuration: config)
     }()
 
-    private var visitorData: String?
+    /// Identifiant de visiteur par service (music / www). Sans lui, YouTube répond souvent
+    /// « Connectez-vous pour confirmer que vous n'êtes pas un robot » sur le client de lecture.
+    private var visitors: [String: String] = [:]
 
     private var language: String {
         Locale.preferredLanguages.first.flatMap { $0.split(separator: "-").first.map(String.init) } ?? "en"
@@ -67,7 +69,10 @@ actor InnerTube {
         Locale.current.region?.identifier ?? "US"
     }
 
-    func post(_ endpoint: String, body: [String: Any], client: YTClient, music: Bool) async throws -> JSON {
+    func post(_ endpoint: String, body: [String: Any], client: YTClient, music: Bool,
+              refreshVisitor: Bool = false) async throws -> JSON {
+        let key = music ? "music" : "www"
+        let visitorData = visitors[key]
         let host = music ? "https://music.youtube.com" : "https://www.youtube.com"
         let origin = host
         guard let url = URL(string: "\(host)/youtubei/v1/\(endpoint)?prettyPrint=false") else {
@@ -81,8 +86,7 @@ actor InnerTube {
             "gl": region
         ]
         for (key, value) in client.extra { clientContext[key] = value }
-        // Le visitorData vient de music.youtube.com : on ne l'envoie qu'à ce même service.
-        if music, let visitorData { clientContext["visitorData"] = visitorData }
+        if let visitorData { clientContext["visitorData"] = visitorData }
 
         var payload = body
         payload["context"] = ["client": clientContext]
@@ -93,8 +97,8 @@ actor InnerTube {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(origin, forHTTPHeaderField: "Origin")
+        if let visitorData { request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         if music {
-            if let visitorData { request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id") }
             for (key, value) in AuthStore.headers(origin: origin) {
                 request.setValue(value, forHTTPHeaderField: key)
             }
@@ -105,8 +109,8 @@ actor InnerTube {
             throw YTError.http(http.statusCode)
         }
         guard let json = JSON(data: data) else { throw YTError.badResponse }
-        if music, visitorData == nil, let seen = json["responseContext"]["visitorData"].string {
-            visitorData = seen
+        if let seen = json["responseContext"]["visitorData"].string, visitorData == nil || refreshVisitor {
+            visitors[key] = seen
         }
         return json
     }
