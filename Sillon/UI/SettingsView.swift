@@ -116,35 +116,69 @@ private struct LoginWebView: UIViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-        view.navigationDelegate = context.coordinator
         if let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F") {
             view.load(URLRequest(url: url))
         }
+        context.coordinator.start(watching: view)
         return view
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    /// Surveille les cookies toutes les 1,5 s : la connexion Google se termine sur plusieurs pages
+    /// et les cookies YouTube n'arrivent pas toujours au moment où une page finit de charger.
+    final class Coordinator: NSObject {
         let onFinished: () -> Void
         private var done = false
+        private var forcedYouTube = false
+        private var timer: Timer?
+        private weak var webView: WKWebView?
 
         init(onFinished: @escaping () -> Void) {
             self.onFinished = onFinished
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard !done, webView.url?.host?.hasSuffix("music.youtube.com") == true else { return }
+        func start(watching webView: WKWebView) {
+            self.webView = webView
+            timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                self?.check()
+            }
+        }
+
+        func stop() {
+            timer?.invalidate()
+            timer = nil
+        }
+
+        private func check() {
+            guard !done, let webView else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-                let youtube = cookies.filter { $0.domain.contains("youtube.com") }
-                guard youtube.contains(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" }) else { return }
-                let header = youtube.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-                DispatchQueue.main.async {
-                    guard let self, !self.done else { return }
-                    self.done = true
-                    AuthStore.cookieHeader = header
-                    self.onFinished()
-                }
+                DispatchQueue.main.async { self?.evaluate(cookies) }
+            }
+        }
+
+        private func evaluate(_ cookies: [HTTPCookie]) {
+            guard !done else { return }
+            let sessionNames: Set<String> = ["SAPISID", "__Secure-3PAPISID"]
+
+            let youtube = cookies.filter { $0.domain.contains("youtube.com") }
+            if youtube.contains(where: { sessionNames.contains($0.name) }) {
+                done = true
+                stop()
+                AuthStore.cookieHeader = youtube.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                onFinished()
+                return
+            }
+
+            // Connecté chez Google mais pas encore sur YouTube : on ouvre YouTube Music pour récupérer ses cookies.
+            let signedInGoogle = cookies.contains { $0.domain.contains("google.com") && sessionNames.contains($0.name) }
+            if signedInGoogle, !forcedYouTube, let url = URL(string: "https://music.youtube.com/") {
+                forcedYouTube = true
+                webView?.load(URLRequest(url: url))
             }
         }
     }
