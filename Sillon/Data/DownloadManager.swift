@@ -160,6 +160,8 @@ final class DownloadManager {
             try? FileManager.default.removeItem(at: partial)
             throw error
         }
-        library.addDownload(track, fileName: fileName, bytes: Int64(offset))
+        var saved = track
+        if saved.duration == nil { saved.duration = stream.duration }
+        library.addDownload(saved, fileName: fileName, bytes: Int64(offset))
     }
 }

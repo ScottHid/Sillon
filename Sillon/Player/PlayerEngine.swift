@@ -45,6 +45,8 @@ final class PlayerEngine {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var originalTail: [Track] = []
+    /// Durée connue par les métadonnées. AVPlayer annonce parfois le double sur ces flux MP4 fragmentés.
+    @ObservationIgnored private var knownDuration: Double?
 
     init(library: Library) {
         self.library = library
@@ -168,6 +170,7 @@ final class PlayerEngine {
         errorMessage = nil
         currentTime = 0
         duration = track.duration ?? 0
+        knownDuration = track.duration
         artwork = nil
         if !forceRefresh { library.recordPlay(track) }
         updateNowPlaying()
@@ -183,6 +186,10 @@ final class PlayerEngine {
                 } else {
                     let stream = try await YouTubeService.shared.resolveAudio(videoId: track.id,
                                                                               forceRefresh: forceRefresh)
+                    if let real = stream.duration, real > 0 {
+                        self.knownDuration = real
+                        self.duration = real
+                    }
                     let headers = ["User-Agent": stream.userAgent]
                     asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
                     streamed = true
@@ -226,7 +233,7 @@ final class PlayerEngine {
                                    message: String?, streamed: Bool, retried: Bool) {
         switch status {
         case .readyToPlay:
-            if seconds.isFinite, seconds > 0 { duration = seconds }
+            if knownDuration == nil, seconds.isFinite, seconds > 0 { duration = seconds }
             updateNowPlaying()
         case .failed:
             // Une URL de flux expirée donne souvent une erreur : on redemande une URL fraîche une fois.

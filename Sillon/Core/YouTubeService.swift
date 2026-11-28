@@ -22,6 +22,8 @@ enum SearchScope: String, CaseIterable, Identifiable {
 struct AudioStream {
     let url: URL
     let contentLength: Int?
+    /// Durée réelle annoncée par YouTube (approxDurationMs), plus fiable que celle que mesure AVPlayer.
+    let duration: Double?
     let userAgent: String
     let expires: Date
 }
@@ -165,6 +167,7 @@ actor YouTubeService {
         let lifetime = Double(json["streamingData"]["expiresInSeconds"].string ?? "") ?? 3600
         let stream = AudioStream(url: url,
                                  contentLength: Int(format["contentLength"].string ?? ""),
+                                 duration: Double(format["approxDurationMs"].string ?? "").map { $0 / 1000 },
                                  userAgent: YTClient.visionOS.userAgent,
                                  expires: Date().addingTimeInterval(lifetime))
         streamCache[videoId] = stream
