@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -30,6 +33,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="1.0.${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             build | tee build.log | tail -n 40
 
       - name: Empaqueter l'IPA
@@ -42,6 +47,61 @@ jobs:
         with:
           name: Sillon-ipa
           path: Sillon.ipa
+
+      # Publie l'IPA et une « source » AltStore dans la release `latest` : sur l'iPhone, AltStore
+      # voit la nouvelle version tout seul et l'installe en un geste, sans passer par le PC.
+      - name: Publier la version (IPA + source AltStore)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: 1.0.${{ github.run_number }}
+        run: |
+          export SIZE=$(stat -f%z Sillon.ipa)
+          export DATE=$(date -u +%Y-%m-%d)
+          python3 - <<'PY'
+          import json, os
+          repo = os.environ["REPO"]
+          version = os.environ["VERSION"]
+          size = int(os.environ["SIZE"])
+          date = os.environ["DATE"]
+          base = f"https://github.com/{repo}/releases/download/latest"
+          icon = f"https://raw.githubusercontent.com/{repo}/main/Sillon/Resources/Assets.xcassets/AppIcon.appiconset/icon.png"
+          app = {
+              "name": "Sillon",
+              "bundleIdentifier": "app.sillon.Sillon",
+              "developerName": repo.split("/")[0],
+              "subtitle": "Musique YouTube, audio seul",
+              "localizedDescription": "Lecteur et téléchargeur de musique YouTube Music. Audio seul, tout tourne sur l'iPhone.",
+              "iconURL": icon,
+              "tintColor": "ED4A33",
+              "screenshotURLs": [],
+              "versions": [{
+                  "version": version,
+                  "date": date,
+                  "size": size,
+                  "downloadURL": f"{base}/Sillon.ipa",
+                  "minOSVersion": "17.0",
+              }],
+              # Champs de l'ancien format, lus par les versions plus anciennes d'AltStore.
+              "version": version,
+              "versionDate": date,
+              "size": size,
+              "downloadURL": f"{base}/Sillon.ipa",
+          }
+          source = {
+              "name": "Sillon",
+              "identifier": "app.sillon.source",
+              "subtitle": "Mises à jour automatiques de Sillon",
+              "apps": [app],
+              "news": [],
+          }
+          with open("altstore.json", "w", encoding="utf-8") as f:
+              json.dump(source, f, ensure_ascii=False, indent=2)
+          PY
+          gh release view latest >/dev/null 2>&1 || gh release create latest \
+            --title "Dernière version" --notes "Build automatique de la branche main." --latest
+          gh release upload latest Sillon.ipa altstore.json --clobber
 
       - name: Journal de compilation (en cas d'échec)
         if: failure()

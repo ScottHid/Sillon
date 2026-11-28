@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var showLogin = false
     @State private var confirmDelete = false
     @State private var signedIn = AuthStore.isSignedIn
+    @AppStorage(RenewalReminder.defaultsKey) private var reminder = true
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         @Bindable var player = player
@@ -31,6 +33,26 @@ struct SettingsView: View {
                     Text("Compte")
                 } footer: {
                     Text("Facultatif. La connexion personnalise l'accueil et affiche tes playlists YouTube Music. Le téléchargement fonctionne sans compte.")
+                }
+
+                if let days = Signature.daysLeft {
+                    Section {
+                        LabeledContent("Installation valide encore") {
+                            Text(days <= 1 ? "moins d'un jour" : "\(days) jours")
+                                .foregroundStyle(days <= 2 ? Color.red : Color.secondary)
+                        }
+                        Toggle("Me prévenir la veille", isOn: $reminder)
+                            .onChange(of: reminder) { _, _ in
+                                Task { await RenewalReminder.refresh() }
+                            }
+                        Button("Ouvrir AltStore") {
+                            if let url = URL(string: "altstore://") { openURL(url) }
+                        }
+                    } header: {
+                        Text("Renouvellement")
+                    } footer: {
+                        Text("Avec un Apple ID gratuit, l'app doit être renouvelée tous les 7 jours : dans AltStore, onglet Mes apps, puis Rafraîchir. AltStore peut le faire seul quand l'iPhone et le PC sont sur le même Wi-Fi.")
+                    }
                 }
 
                 Section("Lecture") {

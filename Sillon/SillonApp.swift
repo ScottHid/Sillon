@@ -6,6 +6,7 @@ struct SillonApp: App {
     @State private var player: PlayerEngine
     @State private var downloads: DownloadManager
     @State private var ui = UIState()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let library = Library()
@@ -22,6 +23,10 @@ struct SillonApp: App {
                 .environment(downloads)
                 .environment(ui)
                 .tint(Theme.accent)
+                .task { await RenewalReminder.refresh() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await RenewalReminder.refresh() } }
+                }
         }
     }
 }

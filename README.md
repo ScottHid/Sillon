@@ -23,9 +23,23 @@ Le projet est décrit par `project.yml` (XcodeGen). Un workflow GitHub Actions g
 3. Quand il est vert, télécharge l'artefact `Sillon-ipa` et dézippe-le pour obtenir `Sillon.ipa`.
 4. Installe `Sillon.ipa` sur l'iPhone avec [Sideloadly](https://sideloadly.io) ou [AltStore](https://altstore.io) depuis Windows, avec ton Apple ID.
 
-Avec un Apple ID gratuit, l'app expire au bout de 7 jours. AltStore peut la renouveler tout seul quand l'iPhone et le PC sont sur le même Wi-Fi.
-
 Si le workflow échoue, télécharge l'artefact `build-log` : c'est le journal de compilation.
+
+## Mises à jour depuis l'iPhone (source AltStore)
+
+À chaque push sur `main`, le workflow publie aussi `Sillon.ipa` et un fichier `altstore.json` dans la release `latest`. Dépôt public requis : AltStore doit pouvoir lire ces fichiers sans te connecter.
+
+1. Dans AltStore, onglet Sources, ajoute la source : `https://github.com/ScottHid/Sillon/releases/download/latest/altstore.json`
+2. Installe Sillon depuis cette source.
+3. Ensuite, quand un nouveau build est publié, AltStore affiche la mise à jour dans Mes apps : un geste suffit, sans PC ni zip.
+
+La version de l'app est `1.0.<numéro du run>`, ce qui permet à AltStore de savoir quelle version est la plus récente.
+
+## Renouvellement tous les 7 jours
+
+Avec un Apple ID gratuit, l'app expire au bout de 7 jours. AltStore la renouvelle tout seul quand l'iPhone et le PC (avec AltServer) sont sur le même Wi-Fi. Sinon : AltStore, onglet Mes apps, Rafraîchir.
+
+Dans Réglages, la section Renouvellement affiche le nombre de jours restants (lu dans le profil de signature embarqué) et peut envoyer une notification la veille de l'expiration.
 
 ## Sur un Mac
 
